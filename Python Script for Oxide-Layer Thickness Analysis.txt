@@ -1,0 +1,98 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from tqdm import tqdm
+
+
+def read_lammps_trajectory(filename):
+    with open(filename, "r") as file:
+        lines = file.readlines()
+
+    frames = []
+    current_frame = []
+
+    for line in lines:
+        if "ITEM: TIMESTEP" in line:
+            if current_frame:
+                frames.append(np.array(current_frame))
+                current_frame = []
+        elif len(line.split()) == 8:
+            parts = line.split()
+            atom_type = int(parts[1])
+            x, y, z = map(float, parts[3:6])
+            current_frame.append([atom_type, x, y, z])
+
+    if current_frame:
+        frames.append(np.array(current_frame))
+
+    return frames
+
+
+def calculate_center(frame, al_types=[1, 2]):
+    al_atoms = frame[np.isin(frame[:, 0], al_types)]
+    if len(al_atoms) == 0:
+        return None
+    return np.mean(al_atoms[:, 1:4], axis=0)
+
+
+def calculate_distance(point1, point2):
+    return np.linalg.norm(point1 - point2)
+
+
+def calculate_oxide_thickness(frame, center, al_types=[1, 2], o_types=[3, 4, 5], n_atoms=50):
+    al_atoms = frame[np.isin(frame[:, 0], al_types)]
+    o_atoms = frame[np.isin(frame[:, 0], o_types)]
+
+    if len(al_atoms) < n_atoms or len(o_atoms) < n_atoms:
+        return None
+
+    al_distances = np.array([calculate_distance(atom[1:4], center) for atom in al_atoms])
+    d_al = np.mean(np.sort(al_distances)[-n_atoms:])
+
+    o_distances = np.array([calculate_distance(atom[1:4], center) for atom in o_atoms])
+    d_o = np.mean(np.sort(o_distances)[:n_atoms])
+
+    return d_al - d_o
+
+
+def main():
+    trajectory_file = "keep.lammpstrj"
+    output_file = "oxide_thickness_50atoms.txt"
+
+    frames = read_lammps_trajectory(trajectory_file)
+
+    centers = []
+    thicknesses = []
+    timesteps = []
+
+    for i, frame in enumerate(tqdm(frames, desc="Processing frames")):
+        center = calculate_center(frame)
+        if center is None:
+            continue
+
+        thickness = calculate_oxide_thickness(frame, center, n_atoms=50)
+        if thickness is None:
+            continue
+
+        centers.append(center)
+        thicknesses.append(thickness)
+        timesteps.append(i)
+
+    with open(output_file, "w") as f:
+        f.write("Timestep\tCenter_X\tCenter_Y\tCenter_Z\tThickness\n")
+        for ts, center, thick in zip(timesteps, centers, thicknesses):
+            f.write(f"{ts}\t{center[0]}\t{center[1]}\t{center[2]}\t{thick}\n")
+
+    plt.figure(figsize=(10, 5))
+    plt.plot(timesteps, thicknesses, label="Oxide-layer thickness")
+    plt.xlabel("Timestep")
+    plt.ylabel("Thickness (Å)")
+    plt.title("Temporal Evolution of Oxide-Layer Thickness")
+    plt.legend()
+    plt.grid(True)
+    plt.tight_layout()
+    plt.savefig("oxide_thickness.png", dpi=300)
+    plt.show()
+
+
+if __name__ == "__main__":
+    main()
